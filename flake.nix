@@ -206,22 +206,7 @@
             })
             else drv;
 
-          gmp = withDarwinBuildCC (s.gmp.overrideAttrs (o:
-            lib.optionalAttrs s.stdenv.hostPlatform.isDarwin {
-              # gmp's hand-written x86_64 mpn assembly (x86_64_add_n.o/sub_n.o)
-              # emits a rel8 BRANCH the Mach-O ld64.lld rejects at the static-lib
-              # link ("BRANCH relocation has width 1 bytes, but must be 4"). Linux
-              # ELF lld relaxes it, so this is darwin-only; drop to gmp's generic
-              # C mpn (same as gmp on arches without an asm path — functionally
-              # identical, marginally slower bignum, nothing disabled). Linux keeps
-              # the assembly, byte-identical. --disable-fat too: nixpkgs sets
-              # --enable-fat (runtime per-CPU asm dispatch), which configure
-              # refuses to combine with --disable-assembly ("when doing a fat
-              # build, disabling assembly will not work"); dropping fat leaves the
-              # plain generic-C build.
-              configureFlags = (o.configureFlags or [ ])
-                ++ [ "--disable-fat" "--disable-assembly" ];
-            }));
+          gmp = withDarwinBuildCC (ulib.nativeFixes.gmp s);
 
           sqlite = withDarwinBuildCC s.sqlite;
 
