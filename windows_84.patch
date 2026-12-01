@@ -1,0 +1,414 @@
+Build PHP's Windows sources with clang and the GNU-style Windows headers
+instead of MSVC. Without these the build stops on MSVC-only constructs.
+
+- zend_portability.h, zend_atomic.{h,c}, php.h, zend_alloc.c, phpdbg.c,
+  zend_vm_execute.h: gate MSVC-only code (intrinsics, SEH __try, the MASM
+  xmm-save wrapper around execute_ex, a pid_t typedef) on _MSC_VER, not on
+  ZEND_WIN32/_WIN32/_M_X64, which these headers define too.
+- win32/time.{h,c}: `struct timezone`/`timespec` and nanosleep() already come
+  from the platform headers and CRT; defer to their guards and drop PHP's
+  copy. Ui64/i64 literal suffixes become ULL/LL.
+- win32/winutil.h, main/main.c: include what is used.
+- win32/glob.c: prototype the readdir callback.
+- ext/standard/dns_win32.c: `<Winbase.h >` has a trailing space in the name.
+- ext/sockets/windows_common.h: alias the POSIX cmsghdr/CMSG_* names, which
+  the SDK's ws2def.h spells and these headers only have as WSA_CMSG_*.
+- ext/opcache: `1ui64` is MSVC-only; `<LMCONS.H>` is case-sensitive here.
+- main/main.c: static_opcache_84.patch re-declares zend_register_extension
+  with a `void *` handle, which conflicts with HMODULE; zend_extensions.h
+  already declares it.
+- ext/readline/readline_cli.c: upstream links WinEditLine and finds the cli's
+  shell callbacks with GetProcAddress, which sees nothing in a static .exe;
+  call them directly (the sapi-name check still keeps cgi/phpdbg out) and
+  report the GNU readline actually linked.
+
+diff -ruN a/ext/opcache/jit/ir/ir_private.h b/ext/opcache/jit/ir/ir_private.h
+--- a/ext/opcache/jit/ir/ir_private.h	2026-12-01 13:51:05.134120414 -0300
++++ b/ext/opcache/jit/ir/ir_private.h	2026-12-01 13:51:06.190080614 -0300
+@@ -307,7 +307,7 @@
+ #else
+ # define IR_BITSET_BITS   64
+ # ifdef _M_X64 /* MSVC*/
+-#  define IR_BITSET_ONE    1ui64
++#  define IR_BITSET_ONE    1ULL
+ # else
+ #  define IR_BITSET_ONE    1UL
+ # endif
+diff -ruN a/ext/opcache/shared_alloc_win32.c b/ext/opcache/shared_alloc_win32.c
+--- a/ext/opcache/shared_alloc_win32.c	2026-12-01 13:51:05.134120414 -0300
++++ b/ext/opcache/shared_alloc_win32.c	2026-12-01 13:51:06.190080614 -0300
+@@ -30,7 +30,7 @@
+ #include "win32/winutil.h"
+ #include <winbase.h>
+ #include <process.h>
+-#include <LMCONS.H>
++#include <lmcons.h>
+ 
+ #define ACCEL_FILEMAP_NAME "ZendOPcache.SharedMemoryArea"
+ #define ACCEL_MUTEX_NAME "ZendOPcache.SharedMemoryMutex"
+diff -ruN a/ext/readline/readline_cli.c b/ext/readline/readline_cli.c
+--- a/ext/readline/readline_cli.c	2026-12-01 13:51:05.266115439 -0300
++++ b/ext/readline/readline_cli.c	2026-12-01 13:51:06.334075188 -0300
+@@ -735,7 +735,7 @@
+ 		HMODULE hMod = GetModuleHandle("php.exe"); \
+ 		(cb) = NULL; \
+ 		if (strlen(sapi_module.name) >= 3 && 0 == strncmp("cli", sapi_module.name, 3)) { \
+-			get_callbacks = (get_cli_shell_callbacks)GetProcAddress(hMod, "php_cli_get_shell_callbacks"); \
++			get_callbacks = php_cli_get_shell_callbacks; \
+ 			if (get_callbacks) { \
+ 				(cb) = get_callbacks(); \
+ 			} \
+@@ -801,7 +801,7 @@
+ 	php_info_print_table_start();
+ 	php_info_print_table_row(2, "Readline Support", "enabled");
+ #ifdef PHP_WIN32
+-	php_info_print_table_row(2, "Readline library", "WinEditLine");
++	php_info_print_table_row(2, "Readline library", rl_library_version);
+ #else
+ 	php_info_print_table_row(2, "Readline library", (rl_library_version ? rl_library_version : "Unknown"));
+ #endif
+diff -ruN a/ext/sockets/windows_common.h b/ext/sockets/windows_common.h
+--- a/ext/sockets/windows_common.h	2026-12-01 13:51:05.350112273 -0300
++++ b/ext/sockets/windows_common.h	2026-12-01 13:51:06.398072775 -0300
+@@ -19,6 +19,15 @@
+ #include <IPHlpApi.h> /* conflicting definition of CMSG_DATA */
+ #undef NTDDI_XP
+ 
++#include <mswsock.h>
++#ifndef CMSG_SPACE
++#define cmsghdr _WSACMSGHDR
++#define CMSG_FIRSTHDR WSA_CMSG_FIRSTHDR
++#define CMSG_NXTHDR WSA_CMSG_NXTHDR
++#define CMSG_DATA WSA_CMSG_DATA
++#define CMSG_SPACE WSA_CMSG_SPACE
++#define CMSG_LEN WSA_CMSG_LEN
++#endif
+ #define HAVE_IF_NAMETOINDEX 1
+ 
+ #define IS_INVALID_SOCKET(a)	(a->bsd_socket == INVALID_SOCKET)
+diff -ruN a/ext/standard/dns_win32.c b/ext/standard/dns_win32.c
+--- a/ext/standard/dns_win32.c	2026-12-01 13:51:05.390110765 -0300
++++ b/ext/standard/dns_win32.c	2026-12-01 13:51:06.438071268 -0300
+@@ -17,7 +17,7 @@
+ #include "php.h"
+ 
+ #include <windows.h>
+-#include <Winbase.h >
++#include <Winbase.h>
+ #include <Windns.h>
+ #include <Ws2tcpip.h>
+ 
+diff -ruN a/main/main.c b/main/main.c
+--- a/main/main.c	2026-12-01 13:51:05.598102926 -0300
++++ b/main/main.c	2026-12-01 13:51:06.774058605 -0300
+@@ -21,6 +21,9 @@
+ #define ZEND_INCLUDE_FULL_WINDOWS_HEADERS
+ 
+ #include "php.h"
++#ifdef PHP_WIN32
++#include "win32/winutil.h"
++#endif
+ #include <stdio.h>
+ #include <fcntl.h>
+ #ifdef PHP_WIN32
+@@ -2142,7 +2145,7 @@
+ // this can be moved to other place
+ #if defined(HAVE_OPCACHE) && !defined(COMPILE_DL_OPCACHE)
+ extern zend_extension opcache_zend_extension_entry;
+-extern void zend_register_extension(zend_extension *new_extension, void *handle);
++
+ 
+ int zend_load_static_extensions(void)
+ {
+diff -ruN a/main/php.h b/main/php.h
+--- a/main/php.h	2026-12-01 13:51:05.598102926 -0300
++++ b/main/php.h	2026-12-01 13:51:06.770058755 -0300
+@@ -92,7 +92,9 @@
+ typedef int uid_t;
+ typedef int gid_t;
+ typedef char * caddr_t;
++#ifdef _MSC_VER
+ typedef int pid_t;
++#endif
+ 
+ # define M_TWOPI        (M_PI * 2.0)
+ # define off_t			_off_t
+diff -ruN a/sapi/phpdbg/phpdbg.c b/sapi/phpdbg/phpdbg.c
+--- a/sapi/phpdbg/phpdbg.c	2026-12-01 13:51:05.626101871 -0300
++++ b/sapi/phpdbg/phpdbg.c	2026-12-01 13:51:06.802057549 -0300
+@@ -1357,7 +1357,7 @@
+ 
+ 	if (phpdbg->startup(phpdbg) == SUCCESS) {
+ 		zend_mm_heap *mm_heap;
+-#ifdef _WIN32
++#ifdef _MSC_VER
+ 	EXCEPTION_POINTERS *xp;
+ 	__try {
+ #endif
+@@ -1625,7 +1625,7 @@
+ 			} zend_end_try();
+ 		} while (!(PHPDBG_G(flags) & PHPDBG_IS_STOPPING));
+ 
+-#ifdef _WIN32
++#ifdef _MSC_VER
+ 	} __except(phpdbg_exception_handler_win32(xp = GetExceptionInformation())) {
+ 		phpdbg_error("Segmentation fault encountered\ntrying to abort cleanly...");
+ 	}
+diff -ruN a/win32/glob.c b/win32/glob.c
+--- a/win32/glob.c	2026-12-01 13:51:05.666100364 -0300
++++ b/win32/glob.c	2026-12-01 13:51:06.842056042 -0300
+@@ -597,7 +597,7 @@
+ 	 * and dirent.h as taking pointers to differently typed opaque
+ 	 * structures.
+ 	 */
+-	struct dirent *(*readdirfunc)();
++	struct dirent *(*readdirfunc)(DIR *);
+ 
+ 	if (pathend > pathend_last)
+ 		return (1);
+diff -ruN a/win32/time.c b/win32/time.c
+--- a/win32/time.c	2026-12-01 13:51:05.666100364 -0300
++++ b/win32/time.c	2026-12-01 13:51:06.846055890 -0300
+@@ -41,11 +41,11 @@
+ 	fft.LowPart = ft.dwLowDateTime;
+ 	ff = fft.QuadPart;
+ 
+-	ff /= 10Ui64; /* convert to microseconds */
+-	ff -= 11644473600000000Ui64; /* convert to unix epoch */
++	ff /= 10ULL; /* convert to microseconds */
++	ff -= 11644473600000000ULL; /* convert to unix epoch */
+ 
+-	tv->tv_sec = (long)(ff / 1000000Ui64);
+-	tv->tv_usec = (long)(ff % 1000000Ui64);
++	tv->tv_sec = (long)(ff / 1000000ULL);
++	tv->tv_usec = (long)(ff % 1000000ULL);
+ }/*}}}*/
+ 
+ PHPAPI int gettimeofday(struct timeval *time_Info, struct timezone *timezone_Info)
+@@ -105,37 +105,3 @@
+ 	return 0;
+ }/*}}}*/
+ 
+-PHPAPI int nanosleep( const struct timespec * rqtp, struct timespec * rmtp )
+-{/*{{{*/
+-	if (rqtp->tv_nsec > 999999999) {
+-		/* The time interval specified 1,000,000 or more microseconds. */
+-		errno = EINVAL;
+-		return -1;
+-	}
+-	/* Run already queued APCs first, so that their runtime doesn't count as time slept */
+-	if (SleepEx(0, TRUE) == WAIT_IO_COMPLETION) {
+-		if (rmtp != NULL) {
+-			*rmtp = *rqtp;
+-		}
+-		errno = EINTR;
+-		return -1;
+-	}
+-	zend_hrtime_t start = zend_hrtime();
+-	int result = usleep(rqtp->tv_sec * 1000000 + rqtp->tv_nsec / 1000);
+-	if (result == -1 && errno == EINTR && rmtp != NULL) {
+-		zend_hrtime_t elapsed = zend_hrtime() - start;
+-		time_t seconds = rqtp->tv_sec - (time_t) (elapsed / ZEND_NANO_IN_SEC);
+-		long nanoseconds = rqtp->tv_nsec - (long) (elapsed % ZEND_NANO_IN_SEC);
+-		if (nanoseconds < 0) {
+-			seconds--;
+-			nanoseconds += (long) ZEND_NANO_IN_SEC;
+-		}
+-		if (seconds < 0) {
+-			seconds = 0;
+-			nanoseconds = 0;
+-		}
+-		rmtp->tv_sec = seconds;
+-		rmtp->tv_nsec = nanoseconds;
+-	}
+-	return result;
+-}/*}}}*/
+diff -ruN a/win32/time.h b/win32/time.h
+--- a/win32/time.h	2026-12-01 13:51:05.666100364 -0300
++++ b/win32/time.h	2026-12-01 13:51:06.846055890 -0300
+@@ -17,18 +17,22 @@
+ #include "php.h"
+ 
+ /* Struct stuff ************************************************************* */
++#ifndef _TIMEZONE_DEFINED
++#define _TIMEZONE_DEFINED
+ struct timezone {
+ 	int tz_minuteswest;
+ 	int tz_dsttime;
+ };
+ 
+ 
++#endif
++
+ struct itimerval {
+ 	struct timeval it_interval;	/* next value */
+ 	struct timeval it_value;	/* current value */
+ };
+ 
+-#if !defined(timespec) && _MSC_VER < 1900
++#if !defined(timespec) && !defined(_TIMESPEC_DEFINED) && _MSC_VER < 1900
+ struct timespec
+ {
+ 	time_t   tv_sec;   /* seconds */
+@@ -50,7 +54,6 @@
+ PHPAPI extern int setitimer(int which, const struct itimerval *value,
+ 					 struct itimerval *ovalue);
+ 
+-PHPAPI int nanosleep( const struct timespec * rqtp, struct timespec * rmtp );
+ 
+ PHPAPI int usleep(unsigned int useconds);
+ 
+diff -ruN a/win32/winutil.h b/win32/winutil.h
+--- a/win32/winutil.h	2026-12-01 13:51:05.666100364 -0300
++++ b/win32/winutil.h	2026-12-01 13:51:06.842056042 -0300
+@@ -16,6 +16,7 @@
+ 
+ #ifndef PHP_WIN32_WINUTIL_H
+ #define PHP_WIN32_WINUTIL_H
++#include <windows.h>
+ 
+ #ifdef PHP_EXPORTS
+ # define PHP_WINUTIL_API __declspec(dllexport)
+diff -ruN a/Zend/zend_alloc.c b/Zend/zend_alloc.c
+--- a/Zend/zend_alloc.c	2026-12-01 13:51:04.814132475 -0300
++++ b/Zend/zend_alloc.c	2026-12-01 13:51:05.906091318 -0300
+@@ -74,8 +74,10 @@
+ # include <process.h>
+ # include "win32/winutil.h"
+ # define getpid _getpid
++#ifdef _MSC_VER
+ typedef int pid_t;
+ #endif
++#endif
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
+diff -ruN a/Zend/zend_atomic.c b/Zend/zend_atomic.c
+--- a/Zend/zend_atomic.c	2026-12-01 13:51:04.814132475 -0300
++++ b/Zend/zend_atomic.c	2026-12-01 13:51:05.898091619 -0300
+@@ -57,7 +57,7 @@
+ 	zend_atomic_int_store_ex(obj, desired);
+ }
+ 
+-#if defined(ZEND_WIN32) || defined(HAVE_SYNC_ATOMICS)
++#if defined(_MSC_VER) || defined(HAVE_SYNC_ATOMICS)
+ /* On these platforms it is non-const due to underlying APIs. */
+ ZEND_API bool zend_atomic_bool_load(zend_atomic_bool *obj) {
+ 	return zend_atomic_bool_load_ex(obj);
+diff -ruN a/Zend/zend_atomic.h b/Zend/zend_atomic.h
+--- a/Zend/zend_atomic.h	2026-12-01 13:51:04.814132475 -0300
++++ b/Zend/zend_atomic.h	2026-12-01 13:51:05.906091318 -0300
+@@ -39,7 +39,7 @@
+  * and alignment purposes.
+  */
+ 
+-#if defined(ZEND_WIN32) || defined(HAVE_SYNC_ATOMICS)
++#if defined(_MSC_VER) || defined(HAVE_SYNC_ATOMICS)
+ typedef struct zend_atomic_bool_s {
+ 	volatile char value;
+ } zend_atomic_bool;
+@@ -68,7 +68,7 @@
+ 
+ BEGIN_EXTERN_C()
+ 
+-#ifdef ZEND_WIN32
++#ifdef _MSC_VER
+ 
+ #ifndef InterlockedExchange8
+ #define InterlockedExchange8 _InterlockedExchange8
+@@ -376,7 +376,7 @@
+ ZEND_API void zend_atomic_bool_store(zend_atomic_bool *obj, bool desired);
+ ZEND_API void zend_atomic_int_store(zend_atomic_int *obj, int desired);
+ 
+-#if defined(ZEND_WIN32) || defined(HAVE_SYNC_ATOMICS)
++#if defined(_MSC_VER) || defined(HAVE_SYNC_ATOMICS)
+ /* On these platforms it is non-const due to underlying APIs. */
+ ZEND_API bool zend_atomic_bool_load(zend_atomic_bool *obj);
+ ZEND_API int zend_atomic_int_load(zend_atomic_int *obj);
+diff -ruN a/Zend/zend_portability.h b/Zend/zend_portability.h
+--- a/Zend/zend_portability.h	2026-12-01 13:51:04.822132173 -0300
++++ b/Zend/zend_portability.h	2026-12-01 13:51:05.910091168 -0300
+@@ -63,7 +63,7 @@
+ 
+ #include <limits.h>
+ 
+-#if defined(ZEND_WIN32) && !defined(__clang__)
++#if defined(_MSC_VER)
+ #include <intrin.h>
+ #endif
+ 
+@@ -87,7 +87,7 @@
+ # define __has_feature(x) 0
+ #endif
+ 
+-#if defined(ZEND_WIN32) && !defined(__clang__)
++#if defined(_MSC_VER)
+ # define ZEND_ASSUME(c)	__assume(c)
+ #elif defined(__clang__) && __has_builtin(__builtin_assume)
+ # pragma clang diagnostic ignored "-Wassume"
+@@ -553,7 +553,7 @@
+ #ifdef __SSSE3__
+ /* Instructions compiled directly. */
+ # define ZEND_INTRIN_SSSE3_NATIVE 1
+-#elif (defined(HAVE_FUNC_ATTRIBUTE_TARGET) && defined(PHP_HAVE_SSSE3)) || (defined(ZEND_WIN32) && (!defined(_M_ARM64)))
++#elif (defined(HAVE_FUNC_ATTRIBUTE_TARGET) && defined(PHP_HAVE_SSSE3))
+ /* Function resolved by ifunc or MINIT. */
+ # define ZEND_INTRIN_SSSE3_RESOLVER 1
+ #endif
+@@ -578,7 +578,7 @@
+ #ifdef __SSE4_2__
+ /* Instructions compiled directly. */
+ # define ZEND_INTRIN_SSE4_2_NATIVE 1
+-#elif (defined(HAVE_FUNC_ATTRIBUTE_TARGET) && defined(PHP_HAVE_SSE4_2)) || (defined(ZEND_WIN32) && (!defined(_M_ARM64)))
++#elif (defined(HAVE_FUNC_ATTRIBUTE_TARGET) && defined(PHP_HAVE_SSE4_2))
+ /* Function resolved by ifunc or MINIT. */
+ # define ZEND_INTRIN_SSE4_2_RESOLVER 1
+ #endif
+@@ -603,7 +603,7 @@
+ #ifdef __PCLMUL__
+ /* Instructions compiled directly. */
+ # define ZEND_INTRIN_PCLMUL_NATIVE 1
+-#elif (defined(HAVE_FUNC_ATTRIBUTE_TARGET) && defined(PHP_HAVE_PCLMUL)) || (defined(ZEND_WIN32) && (!defined(_M_ARM64)))
++#elif (defined(HAVE_FUNC_ATTRIBUTE_TARGET) && defined(PHP_HAVE_PCLMUL))
+ /* Function resolved by ifunc or MINIT. */
+ # define ZEND_INTRIN_PCLMUL_RESOLVER 1
+ #endif
+@@ -629,7 +629,7 @@
+ #if defined(ZEND_INTRIN_SSE4_2_NATIVE) && defined(ZEND_INTRIN_PCLMUL_NATIVE)
+ /* Instructions compiled directly. */
+ # define ZEND_INTRIN_SSE4_2_PCLMUL_NATIVE 1
+-#elif (defined(HAVE_FUNC_ATTRIBUTE_TARGET) && defined(PHP_HAVE_SSE4_2) && defined(PHP_HAVE_PCLMUL)) || (defined(ZEND_WIN32) && (!defined(_M_ARM64)))
++#elif (defined(HAVE_FUNC_ATTRIBUTE_TARGET) && defined(PHP_HAVE_SSE4_2) && defined(PHP_HAVE_PCLMUL))
+ /* Function resolved by ifunc or MINIT. */
+ # define ZEND_INTRIN_SSE4_2_PCLMUL_RESOLVER 1
+ #endif
+@@ -654,7 +654,7 @@
+ 
+ #ifdef __AVX2__
+ # define ZEND_INTRIN_AVX2_NATIVE 1
+-#elif (defined(HAVE_FUNC_ATTRIBUTE_TARGET) && defined(PHP_HAVE_AVX2)) || (defined(ZEND_WIN32) && (!defined(_M_ARM64)))
++#elif (defined(HAVE_FUNC_ATTRIBUTE_TARGET) && defined(PHP_HAVE_AVX2))
+ # define ZEND_INTRIN_AVX2_RESOLVER 1
+ #endif
+ 
+@@ -675,7 +675,7 @@
+ # define ZEND_INTRIN_AVX2_FUNC_DECL(func)
+ #endif
+ 
+-#if defined(PHP_HAVE_AVX512_SUPPORTS) && defined(HAVE_FUNC_ATTRIBUTE_TARGET) || defined(ZEND_WIN32)
++#if defined(PHP_HAVE_AVX512_SUPPORTS) && defined(HAVE_FUNC_ATTRIBUTE_TARGET)
+ #define ZEND_INTRIN_AVX512_RESOLVER 1
+ #endif
+ 
+diff -ruN a/Zend/zend_vm_execute.h b/Zend/zend_vm_execute.h
+--- a/Zend/zend_vm_execute.h	2026-12-01 13:51:04.826132022 -0300
++++ b/Zend/zend_vm_execute.h	2026-12-01 13:51:05.910091168 -0300
+@@ -55173,7 +55173,7 @@
+ # pragma GCC optimize("no-gcse")
+ # pragma GCC optimize("no-ivopts")
+ #endif
+-#if defined(_WIN64) && defined(_M_X64)
++#if defined(_WIN64) && defined(_M_X64) && defined(_MSC_VER)
+ /* See save_xmm_x86_64_ms_masm.asm */
+ void execute_ex_real(zend_execute_data *ex)
+ #else

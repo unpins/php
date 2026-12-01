@@ -185,7 +185,7 @@ let
     # OPcache built in, as on Linux and macOS: the same static-php-cli patch
     # (it carries the Windows half too). It registers the zend_extension at
     # startup when HAVE_OPCACHE is defined and COMPILE_DL_OPCACHE is not.
-    patches = [ ./static_opcache_84.patch ];
+    patches = [ ./static_opcache_84.patch ./windows_84.patch ];
     dontConfigure = true;
     # We compile with the bare engine cc and explicit -I/-L (the proven probe
     # recipe), so the stdenv wrapper's auto-CFLAGS don't apply to our objects.
@@ -297,70 +297,17 @@ let
       # the leading whitespace so the #defines are valid preprocessor lines.
       sed -i 's/^      //' main/config.w32.h
 
-      # de-MSVC-ify: gate MSVC-only constructs on _MSC_VER, let mingw take __GNUC__.
-      sed -i 's/#if defined(ZEND_WIN32) \&\& !defined(__clang__)/#if defined(_MSC_VER)/' Zend/zend_portability.h
-      sed -i 's@ || (defined(ZEND_WIN32) \&\& (!defined(_M_ARM64)))@@g' Zend/zend_portability.h
-      sed -i 's@ || defined(ZEND_WIN32)$@@' Zend/zend_portability.h
-      for h in win32/*.h win32/*.c; do sed -i 's/__forceinline static/static inline/g; s/\bstatic __forceinline/static inline/g; s/\b__forceinline\b/inline/g' "$h" 2>/dev/null || true; done
-      sed -i 's/#if defined(ZEND_WIN32) || defined(HAVE_SYNC_ATOMICS)/#if defined(_MSC_VER) || defined(HAVE_SYNC_ATOMICS)/; s/^#ifdef ZEND_WIN32$/#ifdef _MSC_VER/' Zend/zend_atomic.h Zend/zend_atomic.c
-      sed -i 's/^typedef int pid_t;/#ifdef _MSC_VER\ntypedef int pid_t;\n#endif/' main/php.h Zend/zend_alloc.c
-      sed -i 's/Ui64/ULL/g; s/\bi64\b/LL/g' win32/time.c
-      # win32/time.h re-declares `struct timezone` outright and `struct timespec`
-      # behind an MSVC-only version test, both of which the engine's mingw
-      # headers already define. Defer to the headers' own guards.
-      sed -i -e 's|^struct timezone {|#ifndef _TIMEZONE_DEFINED\n#define _TIMEZONE_DEFINED\nstruct timezone {|' \
-             -e 's|^struct itimerval {|#endif\n\nstruct itimerval {|' \
-             -e 's|^#if !defined(timespec) \&\& _MSC_VER < 1900$|#if !defined(timespec) \&\& !defined(_TIMESPEC_DEFINED) \&\& _MSC_VER < 1900|' \
-             win32/time.h
-      grep -q '_TIMESPEC_DEFINED' win32/time.h && grep -q '_TIMEZONE_DEFINED' win32/time.h \
-        || { echo "win32/time.h guards not applied" >&2; exit 1; }
-      # …and PHP's own nanosleep(), which the engine's mingw provides. Drop
-      # both halves: callers link the platform's, which is the real one.
-      sed -i '/^PHPAPI int nanosleep( const struct timespec \* rqtp, struct timespec \* rmtp );$/d' win32/time.h
-      sed -i '/^PHPAPI int nanosleep( const struct timespec \* rqtp, struct timespec \* rmtp )$/,/^}\/\*}}}\*\/$/d' win32/time.c
-      grep -q nanosleep win32/time.c && { echo "php nanosleep not dropped" >&2; exit 1; } || true
-      find . -name '*.h' -exec sed -i -E 's/(#[[:space:]]*define[[:space:]]+[A-Z_]*API[A-Z0-9_]*)[[:space:]]+__declspec\(dll(export|import)\)/\1/g' {} +
-      sed -i '/^#define PHP_WIN32_WINUTIL_H/a #include <windows.h>' win32/winutil.h
-      sed -i '0,/#include "php.h"/s||#include "php.h"\n#ifdef PHP_WIN32\n#include "win32/winutil.h"\n#endif|' main/main.c
-      sed -i 's/struct dirent \*(\*readdirfunc)();/struct dirent *(*readdirfunc)(DIR *);/' win32/glob.c
-      # mingw <windows.h> #defines _M_X64 (MSVC compat) → PHP's MSVC-only xmm-save
-      # asm guard fires and renames execute_ex→execute_ex_real (needs MASM). Require
-      # _MSC_VER so mingw keeps plain execute_ex (its CALL VM saves XMM normally).
-      sed -i 's/#if defined(_WIN64) \&\& defined(_M_X64)$/#if defined(_WIN64) \&\& defined(_M_X64) \&\& defined(_MSC_VER)/' Zend/zend_vm_execute.h
+      # Edits by pattern, not by file: a PHP bump that adds a header is absorbed,
+      # and each aborts if it matches nothing.
+      inl=$(grep -l __forceinline win32/*.h win32/*.c) || { echo "no __forceinline in win32/" >&2; exit 1; }
+      sed -i 's/__forceinline static/static inline/g; s/\bstatic __forceinline/static inline/g; s/\b__forceinline\b/inline/g' $inl
+      api=$(grep -rlE --include='*.h' '#[[:space:]]*define[[:space:]]+[A-Z_]*API[A-Z0-9_]*[[:space:]]+__declspec\(dll(export|import)\)' .) \
+        || { echo "no __declspec *API defines" >&2; exit 1; }
+      sed -i -E 's/(#[[:space:]]*define[[:space:]]+[A-Z_]*API[A-Z0-9_]*)[[:space:]]+__declspec\(dll(export|import)\)/\1/g' $api
       # header case (mingw-on-linux is case-sensitive; PHP uses CamelCase names).
-      grep -rlE 'Ws2tcpip\.h|Winsock2\.h|Windows\.h|Mmsystem\.h|Wincrypt\.h|Mswsock\.h|Shlwapi\.h|Winuser\.h|Sddl\.h|WinBase\.h|Winbase\.h|Windns\.h|IPHlpApi\.h|Wingdi\.h' main Zend TSRM win32 ext sapi 2>/dev/null \
-        | xargs -r sed -i 's/Ws2tcpip\.h/ws2tcpip.h/g; s/Winsock2\.h/winsock2.h/g; s/Windows\.h/windows.h/g; s/Mmsystem\.h/mmsystem.h/g; s/Wincrypt\.h/wincrypt.h/g; s/Mswsock\.h/mswsock.h/g; s/Shlwapi\.h/shlwapi.h/g; s/Winuser\.h/winuser.h/g; s/Sddl\.h/sddl.h/g; s/WinBase\.h/winbase.h/g; s/Winbase\.h/winbase.h/g; s/Windns\.h/windns.h/g; s/IPHlpApi\.h/iphlpapi.h/g; s/Wingdi\.h/wingdi.h/g'
-      sed -i 's@\.h >@.h>@g' ext/standard/dns_win32.c
-      # phpdbg wraps main() in MSVC SEH (__try/__except) for a crash backtrace —
-      # a mingw target has no __try. The two are the only bare `#ifdef _WIN32` in the
-      # file; gate them on _MSC_VER so both brace-halves vanish together for mingw.
-      sed -i 's/^#ifdef _WIN32$/#ifdef _MSC_VER/' sapi/phpdbg/phpdbg.c
-      # ext/sockets expects the Windows SDK's ws2def.h, which spells the
-      # control-message API the POSIX way (cmsghdr, CMSG_*). mingw only has the
-      # WSA_CMSG_* originals, in mswsock.h; alias them the same way.
-      sed -i 's|^#define HAVE_IF_NAMETOINDEX 1$|#include <mswsock.h>\n#ifndef CMSG_SPACE\n#define cmsghdr _WSACMSGHDR\n#define CMSG_FIRSTHDR WSA_CMSG_FIRSTHDR\n#define CMSG_NXTHDR WSA_CMSG_NXTHDR\n#define CMSG_DATA WSA_CMSG_DATA\n#define CMSG_SPACE WSA_CMSG_SPACE\n#define CMSG_LEN WSA_CMSG_LEN\n#endif\n&|' ext/sockets/windows_common.h
-      grep -q 'define CMSG_SPACE WSA_CMSG_SPACE' ext/sockets/windows_common.h \
-        || { echo "sockets cmsg aliases not applied" >&2; exit 1; }
-      # OPcache: the JIT's 64-bit bitset constant is spelled `1ui64` under
-      # _M_X64, which mingw's headers define but only MSVC parses; `1ULL` is
-      # the same value. The static-opcache patch re-declares
-      # zend_register_extension with a `void *` handle, which conflicts with
-      # Windows' HMODULE; zend_extensions.h already declares it.
-      substituteInPlace ext/opcache/jit/ir/ir_private.h --replace-fail '1ui64' '1ULL'
-      substituteInPlace ext/opcache/shared_alloc_win32.c --replace-fail '<LMCONS.H>' '<lmcons.h>'
-      substituteInPlace main/main.c \
-        --replace-fail 'extern void zend_register_extension(zend_extension *new_extension, void *handle);' ""
-      # readline: upstream's Windows build links WinEditLine, which nixpkgs
-      # does not have; GNU readline (with termcap) builds for mingw and the
-      # extension compiles against it. Its Windows path finds the cli's shell
-      # callbacks with GetProcAddress, which sees nothing in a static .exe;
-      # call the cli directly (all three programs are this one binary, and
-      # the sapi-name check above it still keeps cgi/phpdbg out). The
-      # library line in phpinfo() names WinEditLine unconditionally.
-      substituteInPlace ext/readline/readline_cli.c \
-        --replace-fail '(get_cli_shell_callbacks)GetProcAddress(hMod, "php_cli_get_shell_callbacks")' 'php_cli_get_shell_callbacks' \
-        --replace-fail 'php_info_print_table_row(2, "Readline library", "WinEditLine");' \
-                       'php_info_print_table_row(2, "Readline library", rl_library_version);'
+      hdr=$(grep -rlE 'Ws2tcpip\.h|Winsock2\.h|Windows\.h|Mmsystem\.h|Wincrypt\.h|Mswsock\.h|Shlwapi\.h|Winuser\.h|Sddl\.h|WinBase\.h|Winbase\.h|Windns\.h|IPHlpApi\.h|Wingdi\.h' main Zend TSRM win32 ext sapi) \
+        || { echo "no CamelCase Windows headers" >&2; exit 1; }
+      sed -i 's/Ws2tcpip\.h/ws2tcpip.h/g; s/Winsock2\.h/winsock2.h/g; s/Windows\.h/windows.h/g; s/Mmsystem\.h/mmsystem.h/g; s/Wincrypt\.h/wincrypt.h/g; s/Mswsock\.h/mswsock.h/g; s/Shlwapi\.h/shlwapi.h/g; s/Winuser\.h/winuser.h/g; s/Sddl\.h/sddl.h/g; s/WinBase\.h/winbase.h/g; s/Winbase\.h/winbase.h/g; s/Windns\.h/windns.h/g; s/IPHlpApi\.h/iphlpapi.h/g; s/Wingdi\.h/wingdi.h/g' $hdr
       cp ext/mbstring/libmbfl/config.h.w32 ext/mbstring/libmbfl/config.h
       # generated files configure.js would normally emit.
       cp ${./internal_functions_win.c} main/internal_functions.c
