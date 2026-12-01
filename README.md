@@ -85,8 +85,7 @@ The [Releases](https://github.com/unpins/php/releases) page has standalone binar
   certificate directories the common distributions install. Only on a host with
   none of them does it fall back to the Mozilla roots built into the binary. On
   Windows, `curl` uses the system's Schannel.
-- **Windows** is a mingw build of PHP's own `win32` sources (no MSVC); the `.exe`
-  is self-contained, importing only system DLLs. It has the same extensions as
+- **Windows:** the `.exe` is self-contained, importing only system DLLs. It has the same extensions as
   Linux and macOS, OPcache + JIT and readline included, except `pcntl`, `posix`
   and the System V ones (`sysvmsg`, `sysvsem`, `sysvshm`), which exist only on
   POSIX systems. It adds `pdo_odbc`, through Windows' own ODBC driver manager.
