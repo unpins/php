@@ -587,7 +587,7 @@
         # the engine's ld64.lld advertises "compatible with GNU linkers" — and bake
         # ELF-spelled flag-specs (`--export-dynamic`, a per-libdir `--rpath`,
         # `--whole-archive`) that ld64.lld rejects, breaking every sapi link. It
-        # detects darwin correctly since nix-lib 4302d17 wrapped ld64.lld in the
+        # detects darwin correctly since nix-lib 5259a58 wrapped ld64.lld in the
         # `-r` guard: `checking if the linker is GNU ld` went yes -> no, and the
         # three specs now arrive at their native-darwin values on their own. The
         # substitutions that forced them are therefore gone.
