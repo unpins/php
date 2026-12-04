@@ -145,7 +145,7 @@
             "--with-bz2=${s.bzip2.dev}"
             "--with-sqlite3=${sqlite.dev}"
             "--with-pdo-sqlite=${sqlite.dev}"
-            "--with-readline=${s.readline.dev}"
+            "--with-libedit=${s.libedit.dev}"
             "--with-zip"
             # MySQL/MariaDB through PHP's own client (mysqlnd), no libmysqlclient.
             "--enable-mysqlnd"
@@ -239,7 +239,7 @@
             s.libxml2
             sqlite
             s.oniguruma
-            s.readline
+            s.libedit
             gmp
             s.gettext
             s.libsodium
