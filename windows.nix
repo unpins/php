@@ -29,9 +29,6 @@ let
   # not the scope. C:/ssl is the value that package uses.
   S = (ulib.mingwStaticCross pkgs).extend (final: prev: {
     openssl = prev.openssl.overrideAttrs (ulib.retargetOpenssl "C:/ssl");
-    # readline's terminal.c and termcap both define the global `PC` (and
-    # BC/UP); as a common symbol readline's copy yields to termcap's instead
-    # of colliding in the static link.
     # ICU's tools link against -licuuc, but a static mingw build names its
     # archives libsicu*.a, so they cannot link; intl needs only the libraries.
     icu = prev.icu.overrideAttrs (o: {
@@ -88,11 +85,6 @@ let
     # nix-lib's static fixes, as the avif package builds it.
     libyuv = ulib.nativeFixes.libyuv prev;
     libavif = ulib.nativeFixes.libavif prev;
-    readline = prev.readline.overrideAttrs (o: {
-      env = (o.env or { }) // {
-        NIX_CFLAGS_COMPILE = toString ((o.env.NIX_CFLAGS_COMPILE or "") + " -fcommon");
-      };
-    });
     # libpq: nixpkgs lists PostgreSQL's platforms without Windows, but the
     # client library builds under mingw (upstream supports it). Its curl
     # (OAuth) is off, as in nixpkgs' static builds, and makeWrapper goes: it
@@ -134,6 +126,42 @@ let
   });
   stdenv = S.stdenv;
 
+  # The readline extension's line editor, as upstream's Windows build links
+  # it: WinEditLine (BSD-3-Clause), not GNU readline, whose GPL PHP-3.01
+  # cannot take. libedit proper needs termios. Not in nixpkgs.
+  wineditline = stdenv.mkDerivation rec {
+    pname = "wineditline";
+    version = "2.208";
+    src = pkgs.fetchFromGitHub {
+      owner = "ptosco";
+      repo = "wineditline";
+      rev = "wineditline-${version}";
+      hash = "sha256-KzcKF7Duy3y2Kzvs3Pu2xXWHg2yGMXfpc8zjnTm4OHM=";
+    };
+    # MSVC's header name; the mingw headers are lowercase and the build host
+    # is case-sensitive.
+    postPatch = ''
+      substituteInPlace src/fn_complete.c --replace-fail '<Strsafe.h>' '<strsafe.h>'
+    '';
+    # Its CMake installs into the source tree; three files need no driver.
+    buildPhase = ''
+      runHook preBuild
+      for f in editline fn_complete history; do
+        $CC -O2 -Isrc -c src/$f.c -o $f.o
+      done
+      $AR rcs libedit.a editline.o fn_complete.o history.o
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      install -Dm644 libedit.a $out/lib/libedit.a
+      install -Dm644 -t $out/include/editline src/editline/readline.h src/editline/wineditline.h
+      install -Dm644 COPYING $out/share/licenses/wineditline/COPYING
+      runHook postInstall
+    '';
+    meta.license = lib.licenses.bsd3;
+  };
+
   # curl over Schannel (Windows system TLS + system cert store), no OpenSSL in
   # the curl link chain — verbatim the recipe shipped in curl/flake.nix's
   # windowsBuild. PHP's own openssl ext still links a static OpenSSL (below).
@@ -159,7 +187,7 @@ let
     S.openssl S.sqlite S.gmp S.libsodium S.bzip2 S.gettext S.libiconv
     (allowWin S.oniguruma) (allowWin S.libzip) curlSchannel
     S.pcre2 S.zlib S.nghttp2 S.libidn2 S.libpsl S.zstd S.brotli S.libunistring
-    S.libxml2 S.readline S.termcap
+    S.libxml2 wineditline
     S.libpng S.libjpeg S.libwebp S.freetype S.openldap
     # freetype links harfbuzz, which links graphite2 and glib (libffi).
     S.harfbuzz S.graphite2 S.glib S.libffi
@@ -246,7 +274,7 @@ let
       #define HAVE_SOAP 1
       #define HAVE_OPCACHE 1
       #define HAVE_JIT 1
-      #define HAVE_LIBREADLINE 1
+      #define HAVE_LIBEDIT 1
       #define HAVE_RL_COMPLETION_MATCHES 1
       #define HAVE_HISTORY_LIST 1
       #define MYSQLND_COMPRESSION_ENABLED 1

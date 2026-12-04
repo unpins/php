@@ -19,8 +19,7 @@ instead of MSVC. Without these the build stops on MSVC-only constructs.
   already declares it.
 - ext/readline/readline_cli.c: upstream links WinEditLine and finds the cli's
   shell callbacks with GetProcAddress, which sees nothing in a static .exe;
-  call them directly (the sapi-name check still keeps cgi/phpdbg out) and
-  report the GNU readline actually linked.
+  call them directly (the sapi-name check still keeps cgi/phpdbg out).
 
 diff -ruN a/ext/opcache/jit/ir/ir_private.h b/ext/opcache/jit/ir/ir_private.h
 --- a/ext/opcache/jit/ir/ir_private.h	2026-12-01 13:51:05.134120414 -0300
@@ -58,15 +57,6 @@ diff -ruN a/ext/readline/readline_cli.c b/ext/readline/readline_cli.c
  			if (get_callbacks) { \
  				(cb) = get_callbacks(); \
  			} \
-@@ -801,7 +801,7 @@
- 	php_info_print_table_start();
- 	php_info_print_table_row(2, "Readline Support", "enabled");
- #ifdef PHP_WIN32
--	php_info_print_table_row(2, "Readline library", "WinEditLine");
-+	php_info_print_table_row(2, "Readline library", rl_library_version);
- #else
- 	php_info_print_table_row(2, "Readline library", (rl_library_version ? rl_library_version : "Unknown"));
- #endif
 diff -ruN a/ext/sockets/windows_common.h b/ext/sockets/windows_common.h
 --- a/ext/sockets/windows_common.h	2026-12-01 13:51:05.350112273 -0300
 +++ b/ext/sockets/windows_common.h	2026-12-01 13:51:06.398072775 -0300

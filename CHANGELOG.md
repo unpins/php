@@ -19,6 +19,14 @@
 - curl checks cookie domains against the Public Suffix List, as nixpkgs'
   curl does.
 
+### Changed
+
+- The interactive shell (`php -a`, the `readline` extension) edits lines with
+  libedit on Linux and macOS and with WinEditLine on Windows, as Debian,
+  Fedora and PHP's own Windows builds do, instead of GNU readline: GNU
+  readline is GPL, which the PHP License cannot take. `readline_info()`
+  reports the new library.
+
 ### Fixed
 
 - `php -a` started no interactive shell: it answered "Interactive shell
