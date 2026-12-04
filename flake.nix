@@ -612,6 +612,7 @@
     ulib.mkStandaloneFlake {
       inherit self;
       name = "php";
+      license = "PHP-3.01 AND Zend-2.0";
       # The darwin-engine gaps are each handled darwin-gated above (Linux stays
       # untouched): gmp's CC_FOR_BUILD and --disable-fat/assembly, sqlite's
       # CC_FOR_BUILD, the resolver headers and the static libresolv.a, and the
