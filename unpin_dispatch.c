@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* unpin multicall dispatcher for PHP.
  *
  * PHP's four CLI-adjacent sapis (cli, cgi, fpm, phpdbg) are each their own

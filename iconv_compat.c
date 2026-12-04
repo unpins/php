@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* iconv_compat.c — darwin static-link shim.
  *
  * Provide the plain POSIX iconv symbols (iconv / iconv_open / iconv_close) as

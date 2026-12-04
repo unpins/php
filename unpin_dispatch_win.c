@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* unpin multicall dispatcher for PHP on Windows (mingw-win32 build).
  *
  * Mirror of unpin_dispatch.c, but Windows-aware and fpm-free: PHP's fpm sapi
