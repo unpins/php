@@ -522,9 +522,13 @@ let
       runHook postInstall
     '';
 
+    # Every library is linked by path (-I/-L above), none through buildInputs.
+    passthru.unpinComponents = depOut ++ [ S.xz S.libpq S.icu ];
+
     meta = {
       description = "PHP 8.4 CLI/CGI/phpdbg multicall — single static Windows binary";
       platforms = [ "x86_64-windows" ];
+      inherit (pkgs.php84.unwrapped.meta) license;
     };
   };
 
