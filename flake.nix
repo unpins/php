@@ -301,6 +301,12 @@
         # `.unwrapped` is the raw ./configure derivation. Layer the curated
         # extension set on top of its `--disable-all` base.
         php.unwrapped.overrideAttrs (old: {
+          # The darwin iconv shim is linked by LDFLAGS below, so the license
+          # walk does not reach it.
+          passthru = (old.passthru or { }) // {
+            unpinComponents = (old.passthru.unpinComponents or [ ])
+              ++ lib.optional s.stdenv.hostPlatform.isDarwin iconvCompat;
+          };
           # `--with-config-file-path` defaults to `$prefix/lib`, so `php -i`
           # reported the php.ini path as a /nix/store directory that does not
           # exist on a user's machine -- every php.ini (timezone, memory_limit,
